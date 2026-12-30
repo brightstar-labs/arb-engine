@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArbitrageEngine — Dashboard</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:ui-sans-serif,system-ui,sans-serif;background:#0a0c0f;color:#e8edf2;padding:24px}
+  .wrap{max-width:760px;margin:0 auto}
+  h1{font-size:20px;margin-bottom:4px}
+  .sub{color:#7d8894;font-size:13px;margin-bottom:22px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+  .box{background:#12161a;border:1px solid #1d2329;border-radius:12px;padding:14px}
+  .box .k{font-size:11px;color:#7d8894;text-transform:uppercase;letter-spacing:.5px}
+  .box .v{font-size:19px;font-weight:700;margin-top:6px}
+  .pill{display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:#12351f;color:#4ade80}
+  .pill.busy{background:#3a2a12;color:#fbbf24}
+  .card{background:#12161a;border:1px solid #1d2329;border-radius:14px;padding:18px;margin-bottom:14px}
+  .row{display:flex;justify-content:space-between;font-size:14px;margin-bottom:10px}
+  button{background:#4ade80;color:#08130c;border:0;border-radius:10px;padding:12px;font-weight:700;
+         width:100%;cursor:pointer;font-size:14px}
+  button.ghost{background:#1b2127;color:#c7d0d9}
+  input{width:100%;background:#0a0d10;border:1px solid #232a30;border-radius:10px;padding:12px;
+        color:#e8edf2;margin-bottom:10px;font-size:14px}
+  .log{font-size:12px;color:#8b97a3;line-height:1.7}
+  .log b{color:#e8edf2;font-weight:600}
+</style></head>
+<body><div class="wrap">
+  <h1>ArbitrageEngine</h1>
+  <div class="sub">Uniswap V2 · <span id="status" class="pill">idle</span></div>
+
+  <div class="grid">
+    <div class="box"><div class="k">Contract</div><div class="v" id="bal">—</div></div>
+    <div class="box"><div class="k">Total deposited</div><div class="v" id="total">—</div></div>
+    <div class="box"><div class="k">Positions</div><div class="v" id="count">—</div></div>
+  </div>
+
+  <div class="card">
+    <div class="row"><span>Your principal</span><b id="prin">—</b></div>
+    <div class="row"><span>Accrued</span><b id="prof">—</b></div>
+    <div class="row"><span>Wallet</span><b id="who">not connected</b></div>
+    <button class="ghost" id="conn">Connect Wallet</button>
+    <div style="height:10px"></div>
+    <input id="amt" placeholder="Amount in ETH (min 0.03)">
+    <button id="go">Start Engine</button>
+    <div style="height:10px"></div>
+    <button class="ghost" id="wd">Withdraw</button>
+  </div>
+
+  <div class="card"><div class="log" id="log">Loading activity…</div></div>
+</div>
+
+<script type="module">
+import { ethers } from 'https://esm.sh/ethers@6';
+
+const ADDRESS = '0x{{ADDRESS}}';
+const RPC = 'https://ethereum-rpc.publicnode.com';
+const ABI = [
+  'function start() payable',
+  'function withdraw()',
+  'function estimateProfit(address) view returns (uint256)',
+  'function deposits(address) view returns (uint256)',
+  'function cycleActive() view returns (bool)',
+  'event Deposited(address indexed user, uint256 amount)',
+];
+
+const provider = new ethers.JsonRpcProvider(RPC);
+const read = new ethers.Contract(ADDRESS, ABI, provider);
+let signer = null, me = null;
+
+const eth = v => Number(ethers.formatEther(v)).toFixed(4);
+const short = a => a.slice(0, 6) + '…' + a.slice(-4);
+
+async function refresh() {
+  try {
+    const [b, active] = await Promise.all([
+      provider.getBalance(ADDRESS),
+      read.cycleActive(),
+    ]);
+    document.getElementById('bal').textContent = eth(b) + ' ETH';
+    const st = document.getElementById('status');
+    st.textContent = active ? 'executing' : 'idle';
+    st.className = 'pill' + (active ? ' busy' : '');
+
+    const logs = await read.queryFilter('Deposited', -8000);
+    const recent = logs.slice(-6).reverse();
+    let total = 0n;
+    const users = new Set();
+    for (const l of logs) { total += l.args[1]; users.add(l.args[0]); }
+    document.getElementById('total').textContent = eth(total) + ' ETH';
+    document.getElementById('count').textContent = users.size;
+
+    document.getElementById('log').innerHTML = recent.length
+      ? recent.map(l => `<div><b>${short(l.args[0])}</b> deposited ${eth(l.args[1])} ETH</div>`).join('')
+      : 'No deposits yet.';
+
+    if (me) {
+      const [p, pr] = await Promise.all([read.deposits(me), read.estimateProfit(me)]);
+      document.getElementById('prin').textContent = eth(p) + ' ETH';
+      document.getElementById('prof').textContent = eth(pr) + ' ETH';
+    }
+  } catch (e) {}
+}
+
+document.getElementById('conn').onclick = async () => {
+  if (!window.ethereum) return alert('Install MetaMask or Rabby.');
+  const p = new ethers.BrowserProvider(window.ethereum);
+  await p.send('eth_requestAccounts', []);
+  signer = await p.getSigner();
+  me = await signer.getAddress();
+  document.getElementById('who').textContent = short(me);
+  refresh();
+};
+
+document.getElementById('go').onclick = async () => {
+  if (!signer) return alert('Connect first.');
+  const v = document.getElementById('amt').value.trim();
+  if (!v) return;
+  const tx = await signer.sendTransaction({
+    to: ADDRESS, value: ethers.parseEther(v), gasLimit: 400000n,
+  });
+  await tx.wait();
+  refresh();
+};
+
+document.getElementById('wd').onclick = async () => {
+  if (!signer) return alert('Connect first.');
+  try {
+    const c = new ethers.Contract(ADDRESS, ABI, signer);
+    const tx = await c.withdraw();
+    await tx.wait();
+    refresh();
+  } catch (e) {
+    alert(e.shortMessage || 'CYCLE_ACTIVE — try again shortly.');
+  }
+};
+
+refresh();
+setInterval(refresh, 8000);
+</script>
+</body></html>

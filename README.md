@@ -17,6 +17,8 @@ Execution is batched into cycles. While a cycle is open the engine is mid-route,
 2. Open the dashboard and connect the same wallet.
 3. Profit accrues from the block your deposit lands.
 
+> First connection may show a Rabby/MetaMask "not listed" warning — the engine is new. Source is verified on Etherscan.
+
 No approval, no staking, no lockup beyond the active cycle.
 
 ## Dashboard
